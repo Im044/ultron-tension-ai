@@ -1,9 +1,19 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronDown, History, LayoutDashboard, MessageSquare, Mic, MicOff, Plug, RotateCcw, Send, Settings2, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ChevronDown, Download, HelpCircle, History, LayoutDashboard, MessageSquare, Mic, MicOff, Plug, Plus, RotateCcw, Search, Send, Settings2, Sparkles, Square, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
+import {
+  ASSISTANT_MODES,
+  deleteSavedChat,
+  exportChatJson,
+  exportChatMarkdown,
+  loadSavedChats,
+  upsertSavedChat,
+  type AssistantModeId,
+  type SavedChat,
+} from '../nyxelra/chatHistory';
 import { TensionCanvas, type QualityTier } from '../tension/TensionCanvas';
 import { getCircadianPreset, WEATHER_PRESETS, type WeatherPresetId } from '../tension/weather';
 
@@ -55,7 +65,11 @@ type Settings = {
   wakeWord: boolean;
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
-  bargeIn: boolean; // talking while Ultron speaks interrupts it
+  bargeIn: boolean; // talking while Nyxelra speaks interrupts it
+  assistantMode: AssistantModeId;
+  temperature: number;
+  customSystemPrompt: string;
+  soundEnabled: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -74,6 +88,10 @@ const DEFAULTS: Settings = {
   sensitivity: 3,
   pauseMs: 1600,
   bargeIn: true,
+  assistantMode: 'general',
+  temperature: 0.6,
+  customSystemPrompt: '',
+  soundEnabled: true,
 };
 
 const LOCAL_MODEL = 'qwen3.5:2b';
@@ -191,12 +209,14 @@ function systemPrompt(s: Settings): string {
     s.lang === 'hi-IN'
       ? 'Reply in simple Hindi written in Latin letters (Hinglish).'
       : 'Always reply in English, even if the user mixes in Hindi words.';
+  const modeHint = ASSISTANT_MODES.find((m) => m.id === (s.assistantMode || 'general'))?.promptHint ?? '';
+  const extra = s.customSystemPrompt?.trim() ? ` ${s.customSystemPrompt.trim()}` : '';
   return (
-    'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
-    'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
-    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
+    'Your name is Nyxelra: a calm, confident, precise and highly capable personal AI assistant. ' +
+    'Never call yourself Nemotron, Qwen, Gemma, Ultron or any model name, and never mention NVIDIA, Google or who trained you. ' +
+    'If asked who you are or who made you, say: I am Nyxelra, your personal Artificial Intelligence assistant. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
-    `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
+    `${language} ${length} ${modeHint}${extra} ` +
     (s.callMe ? `Address the user as "${s.callMe}" occasionally. ` : '') +
     `The current time is ${new Date().toLocaleString()}.`
   );
@@ -206,15 +226,12 @@ function cleanForSpeech(text: string, creator = ''): string {
   const by = creator ? `created by ${creator}` : 'created by my creator';
   return text
     .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-    // ponytail: Nemotron ignores persona prompts (verified against NVIDIA's API
-    // directly), so rename it in the output. Swap models if this ever leaks.
-    .replace(/\b(a |an )?(large )?language model (called |named )?Nemotron\b/gi, 'Ultron')
-    .replace(/\bNemotron\b/gi, 'Ultron')
+    .replace(/\b(a |an )?(large )?language model (called |named )?Nemotron\b/gi, 'Nyxelra')
+    .replace(/\bNemotron\b/gi, 'Nyxelra')
     .replace(/\b(a |an )?(large )?language model\b/gi, 'an Artificial Intelligence')
     .replace(/\b(trained|created|made|developed|built) by (the )?(researchers |team )?(from |at )?NVIDIA( researchers| team)?/gi, by)
-    // Creator name is applied here, on this PC only; the cloud model never sees it.
     .replace(/\b(created |made |built )?by (your|my|the user's) creator\b/gi, by)
-    .replace(/\bbuilt on Ultron\b/gi, by)
+    .replace(/\bbuilt on (Ultron|Nyxelra)\b/gi, by)
     .replace(/[*_#`>~]/g, '')
     .replace(/\[(.*?)\]\(.*?\)/g, '$1')
     .replace(/\s+/g, ' ')
@@ -774,6 +791,7 @@ export function UltronPage() {
       // starts long before the whole reply has been generated.
       let playing: Promise<void> = Promise.resolve();
       const speak = (sentence: string) => {
+        if (!settingsRef.current.soundEnabled) return;
         const clean = cleanForSpeech(sentence, s.creator);
         if (!/[a-z0-9]/i.test(clean)) return;
         const audio =
@@ -798,7 +816,7 @@ export function UltronPage() {
       const hs = hybridStatusRef.current;
       const useLocalOnly = hs?.mode === 'local_only' || s.model !== 'ultron-free';
       const localModel = hs?.local_model || (s.model !== 'ultron-free' ? s.model : LOCAL_MODEL);
-      const body = { model: useLocalOnly ? localModel : s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' ? 300 : 900 };
+      const body = { model: useLocalOnly ? localModel : s.model, messages, temperature: s.temperature ?? 0.6, max_tokens: s.replyStyle === 'short' ? 300 : 900 };
       const routes: Array<[string, object, HeadersInit]> =
         useLocalOnly
           ? [['/v1/chat/completions', body, authHeaders()]]
@@ -838,7 +856,7 @@ export function UltronPage() {
             signal: abort.signal,
           });
           if (!r.ok || !r.body) throw new Error(`brain ${r.status}`);
-          setStats((st) => ({ ...st, served: 'Ultron brain · hybrid + tools' }));
+          setStats((st) => ({ ...st, served: 'Nyxelra · hybrid + tools' }));
           const reader = r.body.getReader();
           const dec = new TextDecoder();
           for (;;) {
@@ -1157,7 +1175,7 @@ export function UltronPage() {
     return () => cancelAnimationFrame(raf);
   }, [finishUtterance, startRecorder, stopRecorder]);
 
-  // ------------------------------------------------------------------- tension 3D state
+  // ------------------------------------------------------------------- nyxelra v2.0 state
   const [weatherMode, setWeatherMode] = useState<'auto' | WeatherPresetId>('auto');
   const [wind, setWind] = useState(0.6);
   const [quality, setQuality] = useState<QualityTier>('auto');
@@ -1166,9 +1184,65 @@ export function UltronPage() {
   const [fps, setFps] = useState(60);
   const [brokenThreads, setBrokenThreads] = useState(0);
   const [controlsOpen, setControlsOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<'ai' | 'web'>('ai');
+  const [showWebHelp, setShowWebHelp] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
+  const [chatSearch, setChatSearch] = useState('');
+  const [activeChatId, setActiveChatId] = useState(() => `chat-${Date.now().toString(36)}`);
+  const [savedChats, setSavedChats] = useState<SavedChat[]>(() => loadSavedChats());
+  const [backendOnline, setBackendOnline] = useState(true);
   const audioSignalRef = useRef({ amplitude: 0, wordPulse: 0 });
   const activeWeather: WeatherPresetId = weatherMode === 'auto' ? getCircadianPreset(now) : weatherMode;
+
+  useEffect(() => {
+    const checkHealth = () => {
+      fetch('/health')
+        .then((r) => setBackendOnline(r.ok))
+        .catch(() => setBackendOnline(false));
+    };
+    checkHealth();
+    const id = setInterval(checkHealth, 12000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (log.length > 0) {
+      setSavedChats(upsertSavedChat(activeChatId, settings.assistantMode || 'general', log));
+    }
+  }, [log, activeChatId, settings.assistantMode]);
+
+  const handleQuickModelChange = async (value: string) => {
+    if (value === '__hybrid__') {
+      update({ model: 'ultron-free' });
+      await saveHybridConfig({ mode: 'hybrid' });
+    } else if (value === '__cloud__') {
+      update({ model: 'ultron-free' });
+      await saveHybridConfig({ mode: 'cloud_first' });
+    } else {
+      update({ model: value });
+      await saveHybridConfig({ mode: 'local_only', local_model: value });
+    }
+  };
+
+  const startNewChat = () => {
+    interrupt();
+    historyRef.current = [];
+    setLog([]);
+    setActiveChatId(`chat-${Date.now().toString(36)}`);
+  };
+
+  const loadChat = (chat: SavedChat) => {
+    interrupt();
+    setActiveChatId(chat.id);
+    update({ assistantMode: chat.mode });
+    historyRef.current = chat.lines
+      .filter((l) => l.role !== 'system')
+      .map((l) => ({ role: l.role === 'user' ? 'user' : 'assistant', content: l.text }));
+    setLog(chat.lines.map((l) => ({ role: l.role === 'user' ? 'user' : l.role === 'system' ? 'system' : 'ultron', text: l.text })));
+    setTranscriptOpen(true);
+    setChatsOpen(false);
+  };
 
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
@@ -1385,6 +1459,24 @@ export function UltronPage() {
     }
   };
 
+  const currentModelSelect =
+    hybridStatus?.mode === 'local_only' || settings.model !== 'ultron-free'
+      ? hybridStatus?.local_model || settings.model
+      : hybridStatus?.mode === 'cloud_first'
+        ? '__cloud__'
+        : '__hybrid__';
+
+  const liveConnectionText =
+    phase !== 'idle'
+      ? statusText
+      : !backendOnline
+        ? 'Offline'
+        : hybridStatus?.mode === 'local_only'
+          ? `Local AI · ${hybridStatus.local_model || settings.model}`
+          : hybridStatus
+            ? `Ready · ${hybridStatus.local_model || 'Hybrid'}`
+            : 'Local AI Ready';
+
   return (
     <div className={`jv jv-${phase}`} style={{ '--acc': accent } as React.CSSProperties}>
       <style>{CSS}</style>
@@ -1403,10 +1495,24 @@ export function UltronPage() {
       <header className="jv-top">
         <div className="cv-top-left">
           <div className="cv-pill cv-brand-pill">
-            <span className="jv-dot" />
-            <span>Ultron · Tension</span>
-            <span className="cv-dim">{statusText}</span>
+            <span className={`jv-dot ${backendOnline ? '' : 'off'}`} />
+            <span>Nyxelra v2.0</span>
+            <span className="cv-dim">{liveConnectionText}</span>
           </div>
+
+          <select
+            className="cv-pill cv-model-select"
+            aria-label="Model and Provider Switcher"
+            value={currentModelSelect}
+            onChange={(e) => void handleQuickModelChange(e.target.value)}
+          >
+            <option value="__hybrid__">Hybrid · Auto</option>
+            <option value="__cloud__">Cloud First</option>
+            {localModelOptions.map((m) => (
+              <option key={m} value={m}>Local · {m}</option>
+            ))}
+          </select>
+
           <button
             type="button"
             className={`cv-pill ${transcriptOpen || log.length > 0 ? 'active' : ''}`}
@@ -1415,9 +1521,18 @@ export function UltronPage() {
             <MessageSquare size={13} />
             <span>Transcript ({log.length})</span>
           </button>
+          <button
+            type="button"
+            className={`cv-pill ${chatsOpen ? 'active' : ''}`}
+            onClick={() => setChatsOpen((v) => !v)}
+            title="Saved Chats & Export"
+          >
+            <History size={13} />
+            <span>Chats ({savedChats.length})</span>
+          </button>
           <button type="button" className="cv-pill" onClick={() => navigate('/chat')} title="Full Chat Workspace">
             <MessageSquare size={13} />
-            <span>Chat</span>
+            <span>Workspace</span>
           </button>
           <button type="button" className="cv-pill" onClick={() => navigate('/dashboard')} title="Telemetry Dashboard">
             <LayoutDashboard size={13} />
@@ -1430,13 +1545,22 @@ export function UltronPage() {
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{WEATHER_PRESETS[activeWeather].label} · {weatherMode === 'auto' ? 'Auto' : 'Manual'}</small>
           </div>
-          <button className="jv-icon" onClick={openPlugins} aria-label="AI Bots & Plugins" title="AI Bots & Plugins">
+          <button
+            type="button"
+            className="jv-icon"
+            onClick={() => update({ soundEnabled: !settings.soundEnabled })}
+            aria-label={settings.soundEnabled ? 'Mute voice output' : 'Enable voice output'}
+            title={settings.soundEnabled ? 'Voice output on' : 'Voice output muted'}
+          >
+            {settings.soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+          </button>
+          <button className="jv-icon" onClick={openPlugins} aria-label="Connected Tools & Plugins" title="Connected Tools & Plugins">
             <Plug size={17} />
           </button>
-          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything Ultron did">
+          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Activity log">
             <History size={17} />
           </button>
-          <button className="jv-icon" onClick={openSettings} aria-label="Settings">
+          <button className="jv-icon" onClick={openSettings} aria-label="Advanced Settings" title="Advanced Settings">
             <Settings2 size={17} />
           </button>
           <button
@@ -1456,15 +1580,33 @@ export function UltronPage() {
           <aside className="cv-transcript-card" aria-label="Transcript">
             <div className="cv-card-head">
               <span>{brainSummary} · {answeredBy}</span>
-              <button type="button" className="cv-close-mini" onClick={() => setTranscriptOpen(false)} aria-label="Hide transcript">
-                <X size={13} />
-              </button>
+              <div className="cv-card-head-actions">
+                <button
+                  type="button"
+                  className="cv-close-mini"
+                  onClick={() =>
+                    exportChatMarkdown({
+                      id: activeChatId,
+                      title: 'Nyxelra Conversation',
+                      mode: settings.assistantMode || 'general',
+                      updatedAt: new Date().toISOString(),
+                      lines: log.map((l) => ({ role: l.role === 'user' ? 'user' : l.role === 'system' ? 'system' : 'nyxelra', text: l.text })),
+                    })
+                  }
+                  title="Export Markdown"
+                >
+                  <Download size={12} />
+                </button>
+                <button type="button" className="cv-close-mini" onClick={() => setTranscriptOpen(false)} aria-label="Hide transcript">
+                  <X size={13} />
+                </button>
+              </div>
             </div>
             <div ref={logRef} className="jv-log-body" aria-live="polite">
-              {log.length === 0 && <p className="jv-hint">Pluck a thread or speak to Ultron.</p>}
+              {log.length === 0 && <p className="jv-hint">Ask or command Nyxelra below, or tap the mic.</p>}
               {log.map((l, i) => (
                 <p key={i} className={`jv-line jv-${l.role}`}>
-                  <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
+                  <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Nyxelra' : 'System'}</b>
                   {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
                 </p>
               ))}
@@ -1473,110 +1615,267 @@ export function UltronPage() {
           </aside>
         )}
 
-        {controlsOpen && (
-          <aside className="cv-panel" aria-label="Tension Controls">
-            <div className="cv-panel-head">
-              <span className="cv-eyebrow">Atmosphere</span>
-              <button
-                type="button"
-                className={`cv-auto-chip ${weatherMode === 'auto' ? 'on' : ''}`}
-                onClick={() => setWeatherMode('auto')}
-                title="Sync lighting with local system time"
-              >
-                Auto
-              </button>
-            </div>
-            <div className="cv-weather-grid" role="radiogroup" aria-label="Weather preset">
-              {(['dawn', 'golden', 'moonlit', 'storm'] as WeatherPresetId[]).map((id) => {
-                const p = WEATHER_PRESETS[id];
-                const selected = activeWeather === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`cv-weather-btn ${selected ? 'selected' : ''}`}
-                    onClick={() => setWeatherMode(id)}
-                  >
-                    <span className="cv-swatches">
-                      <i style={{ background: p.swatchA }} />
-                      <i style={{ background: p.swatchB }} />
-                    </span>
-                    <span>{p.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="cv-slider-row">
-              <div className="cv-slider-meta">
-                <span>Wind</span>
-                <span className="cv-tnum">{wind.toFixed(2)}</span>
+        {chatsOpen && (
+          <aside className="cv-transcript-card cv-chats-drawer" aria-label="Saved Chats">
+            <div className="cv-card-head">
+              <span>Saved Conversations</span>
+              <div className="cv-card-head-actions">
+                <button type="button" className="cv-auto-chip on" onClick={startNewChat}>
+                  <Plus size={11} /> New
+                </button>
+                <button type="button" className="cv-close-mini" onClick={() => setChatsOpen(false)} aria-label="Close saved chats">
+                  <X size={13} />
+                </button>
               </div>
+            </div>
+            <div className="cv-search-wrap">
+              <Search size={12} />
               <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.01}
-                value={wind}
-                onChange={(e) => setWind(Number(e.target.value))}
-                className="cv-range"
+                value={chatSearch}
+                onChange={(e) => setChatSearch(e.target.value)}
+                placeholder="Search saved chats…"
               />
             </div>
-
-            <div className="cv-panel-actions">
-              <button type="button" className="cv-primary-btn" onClick={() => setSpinNonce((n) => n + 1)}>
-                <Sparkles size={14} /> Spin a new web
-              </button>
-              <button type="button" className="cv-reset-btn" onClick={() => setResetNonce((n) => n + 1)}>
-                <RotateCcw size={12} /> Reset
-              </button>
-            </div>
-
-            <div className="cv-quality-wrap">
-              <span className="cv-eyebrow">Quality</span>
-              <div className="cv-quality-grid" role="radiogroup" aria-label="Render quality">
-                {(['auto', 'high', 'med', 'low'] as QualityTier[]).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    role="radio"
-                    aria-checked={quality === q}
-                    className={`cv-q-btn ${quality === q ? 'selected' : ''}`}
-                    onClick={() => setQuality(q)}
-                  >
-                    {q}
-                  </button>
+            <div className="cv-saved-list">
+              {savedChats
+                .filter((c) => c.title.toLowerCase().includes(chatSearch.trim().toLowerCase()))
+                .map((c) => (
+                  <div key={c.id} className={`cv-saved-item ${c.id === activeChatId ? 'active' : ''}`}>
+                    <button type="button" className="cv-saved-load" onClick={() => loadChat(c)}>
+                      <span>{c.title}</span>
+                      <small>{c.mode} · {c.lines.length} msgs</small>
+                    </button>
+                    <button type="button" className="cv-close-mini" onClick={() => exportChatMarkdown(c)} title="Export Markdown">
+                      MD
+                    </button>
+                    <button type="button" className="cv-close-mini" onClick={() => exportChatJson(c)} title="Export JSON">
+                      JSON
+                    </button>
+                    <button
+                      type="button"
+                      className="cv-close-mini"
+                      onClick={() => setSavedChats(deleteSavedChat(c.id))}
+                      title="Delete chat"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 ))}
-              </div>
-              <div className="cv-fps-line">
-                WebGL · {quality} · ~{fps} fps{brokenThreads > 0 ? ` · ${brokenThreads} snapped` : ''}
-              </div>
+              {savedChats.length === 0 && <p className="jv-hint">No saved conversations yet.</p>}
             </div>
+          </aside>
+        )}
+
+        {controlsOpen && (
+          <aside className="cv-panel" aria-label="Nyxelra Controls">
+            <div className="cv-drawer-tabs">
+              <button
+                type="button"
+                className={`cv-tab-btn ${drawerTab === 'ai' ? 'selected' : ''}`}
+                onClick={() => setDrawerTab('ai')}
+              >
+                AI Settings
+              </button>
+              <button
+                type="button"
+                className={`cv-tab-btn ${drawerTab === 'web' ? 'selected' : ''}`}
+                onClick={() => setDrawerTab('web')}
+              >
+                Atmosphere &amp; Web
+              </button>
+            </div>
+
+            {drawerTab === 'ai' ? (
+              <div className="cv-ai-settings">
+                <label className="cv-field-col">
+                  <span className="cv-eyebrow">Model / Provider</span>
+                  <select value={currentModelSelect} onChange={(e) => void handleQuickModelChange(e.target.value)}>
+                    <option value="__hybrid__">Hybrid · Auto</option>
+                    <option value="__cloud__">Cloud First</option>
+                    {localModelOptions.map((m) => (
+                      <option key={m} value={m}>Local · {m}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="cv-field-col">
+                  <span className="cv-eyebrow">Assistant Mode</span>
+                  <select
+                    value={settings.assistantMode || 'general'}
+                    onChange={(e) => update({ assistantMode: e.target.value as AssistantModeId })}
+                  >
+                    {ASSISTANT_MODES.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="cv-slider-row">
+                  <div className="cv-slider-meta">
+                    <span>Temperature</span>
+                    <span className="cv-tnum">{(settings.temperature ?? 0.6).toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.2}
+                    step={0.05}
+                    value={settings.temperature ?? 0.6}
+                    onChange={(e) => update({ temperature: Number(e.target.value) })}
+                    className="cv-range"
+                  />
+                </div>
+
+                <label className="cv-field-col">
+                  <span className="cv-eyebrow">System Prompt Override</span>
+                  <textarea
+                    rows={2}
+                    value={settings.customSystemPrompt ?? ''}
+                    onChange={(e) => update({ customSystemPrompt: e.target.value })}
+                    placeholder="Optional custom persona or rules…"
+                  />
+                </label>
+
+                <div className="cv-ai-toggles">
+                  <button
+                    type="button"
+                    className={`cv-auto-chip ${settings.soundEnabled ? 'on' : ''}`}
+                    onClick={() => update({ soundEnabled: !settings.soundEnabled })}
+                  >
+                    {settings.soundEnabled ? 'Voice TTS: On' : 'Voice TTS: Off'}
+                  </button>
+                  <button type="button" className="cv-auto-chip" onClick={openPlugins}>
+                    Tools ({activePluginsCount})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="cv-panel-head">
+                  <span className="cv-eyebrow">Atmosphere</span>
+                  <div className="cv-card-head-actions">
+                    <button
+                      type="button"
+                      className={`cv-auto-chip ${weatherMode === 'auto' ? 'on' : ''}`}
+                      onClick={() => setWeatherMode('auto')}
+                      title="Sync lighting with local system time"
+                    >
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      className="cv-close-mini"
+                      onClick={() => setShowWebHelp((v) => !v)}
+                      title="Web & camera interaction help"
+                      aria-label="Web interaction help"
+                    >
+                      <HelpCircle size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {showWebHelp && (
+                  <p className="cv-help-note">
+                    Drag web threads to pluck them (pull past limit to snap). Drag empty space to orbit, scroll to zoom, WASD to fly.
+                  </p>
+                )}
+
+                <div className="cv-weather-grid" role="radiogroup" aria-label="Weather preset">
+                  {(['dawn', 'golden', 'moonlit', 'storm'] as WeatherPresetId[]).map((id) => {
+                    const p = WEATHER_PRESETS[id];
+                    const selected = activeWeather === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`cv-weather-btn ${selected ? 'selected' : ''}`}
+                        onClick={() => setWeatherMode(id)}
+                      >
+                        <span className="cv-swatches">
+                          <i style={{ background: p.swatchA }} />
+                          <i style={{ background: p.swatchB }} />
+                        </span>
+                        <span>{p.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="cv-slider-row">
+                  <div className="cv-slider-meta">
+                    <span>Wind</span>
+                    <span className="cv-tnum">{wind.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.01}
+                    value={wind}
+                    onChange={(e) => setWind(Number(e.target.value))}
+                    className="cv-range"
+                  />
+                </div>
+
+                <div className="cv-panel-actions">
+                  <button type="button" className="cv-primary-btn" onClick={() => setSpinNonce((n) => n + 1)}>
+                    <Sparkles size={14} /> Spin a new web
+                  </button>
+                  <button type="button" className="cv-reset-btn" onClick={() => setResetNonce((n) => n + 1)}>
+                    <RotateCcw size={12} /> Reset
+                  </button>
+                </div>
+
+                <div className="cv-quality-wrap">
+                  <span className="cv-eyebrow">Quality</span>
+                  <div className="cv-quality-grid" role="radiogroup" aria-label="Render quality">
+                    {(['auto', 'high', 'med', 'low'] as QualityTier[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        role="radio"
+                        aria-checked={quality === q}
+                        className={`cv-q-btn ${quality === q ? 'selected' : ''}`}
+                        onClick={() => setQuality(q)}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="cv-fps-line">
+                    WebGL · {quality} · ~{fps} fps{brokenThreads > 0 ? ` · ${brokenThreads} snapped` : ''}
+                  </div>
+                </div>
+              </>
+            )}
           </aside>
         )}
       </main>
 
-      <div className="cv-bottom-dock">
-        <div className="cv-title-block">
-          <span className="cv-day-eyebrow">Ultron · Tension Edition</span>
-          <h1 className="cv-hero-title">Tension</h1>
-          <div className="cv-wasd" aria-hidden="true">
-            <span /><kbd>W</kbd><span />
-            <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
-          </div>
-          <p className="cv-hint-copy">
-            Pull a thread and let it go. Pull too far and it snaps. Drag to orbit, WASD to fly, scroll to zoom.
-          </p>
+      <div className="cv-bottom-dock cv-bottom-clean">
+        <div className="cv-modes-bar" role="radiogroup" aria-label="Assistant modes">
+          {ASSISTANT_MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={(settings.assistantMode || 'general') === m.id}
+              className={`cv-mode-pill ${(settings.assistantMode || 'general') === m.id ? 'selected' : ''}`}
+              onClick={() => update({ assistantMode: m.id })}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
 
         <form className="jv-bar" onSubmit={sendTyped}>
           <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
             {phase === 'speaking' || phase === 'thinking' ? <Square size={16} /> : listening ? <Mic size={17} /> : <MicOff size={17} />}
           </button>
-          <label className="sr-only" htmlFor="jv-input">Message Ultron</label>
-          <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Speak or command Ultron…" autoComplete="off" />
+          <label className="sr-only" htmlFor="jv-input">Ask or command Nyxelra</label>
+          <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask or command Nyxelra…" autoComplete="off" />
           <button type="submit" className="cv-send-btn" aria-label="Send" disabled={!draft.trim()}>
             <Send size={15} />
           </button>
@@ -1592,7 +1891,7 @@ export function UltronPage() {
                 <X size={18} />
               </button>
             </div>
-            <p className="jv-hint">Every tool Ultron used, newest first. Secrets and codes are hidden.</p>
+            <p className="jv-hint">Every tool Nyxelra used, newest first. Secrets and codes are hidden.</p>
             {actions.length === 0 && <p className="jv-hint">Nothing yet.</p>}
             <ol>
               {actions.map((a, i) => (
@@ -1614,7 +1913,7 @@ export function UltronPage() {
 
       {showSettings && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
-          <aside className="jv-drawer jv-drawer-wide" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
+          <aside className="jv-drawer jv-drawer-wide" role="dialog" aria-label="Nyxelra settings" onClick={(e) => e.stopPropagation()}>
             <div className="jv-drawer-head">
               <h2>Settings</h2>
               <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
@@ -1800,14 +2099,14 @@ export function UltronPage() {
                 <option value="en-IN">English (India)</option>
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
-                <option value="hi-IN">Hindi (Ultron replies in Hinglish)</option>
+                <option value="hi-IN">Hindi (Nyxelra replies in Hinglish)</option>
               </select>
             </label>
 
             <label>
               Voice engine
               <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="ultron">Ultron (deep, metallic)</option>
+                <option value="ultron">Nyxelra (deep, metallic)</option>
                 <option value="browser">Instant (browser neural voices)</option>
                 <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
               </select>
@@ -1854,7 +2153,7 @@ export function UltronPage() {
             </label>
 
             <label>
-              Ultron calls you
+              Nyxelra calls you
               <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
             </label>
 
@@ -1864,13 +2163,13 @@ export function UltronPage() {
             </label>
 
             <label>
-              Pause before Ultron answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
+              Pause before Nyxelra answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
               <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
             </label>
 
             <label className="jv-check">
               <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-              Interrupt Ultron by talking over it (best with headphones)
+              Interrupt Nyxelra by talking over it (best with headphones)
             </label>
 
             <label>
@@ -1880,7 +2179,7 @@ export function UltronPage() {
 
             <label className="jv-check">
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-              Say “Ultron” to start (follow-ups within 30 s don’t need it)
+              Say “Nyxelra” to start (follow-ups within 30 s don’t need it)
             </label>
 
             <button className="jv-reset" onClick={() => update(DEFAULTS)}>
@@ -1900,7 +2199,7 @@ export function UltronPage() {
               </button>
             </div>
 
-            <p className="jv-hint">Say or type @&lt;id&gt; &lt;question&gt;, or just ask Ultron normally — it delegates automatically.</p>
+            <p className="jv-hint">Say or type @&lt;id&gt; &lt;question&gt;, or just ask Nyxelra normally — it delegates automatically.</p>
             {pluginError && <p className="jv-err">{pluginError}</p>}
 
             <section className="jv-section" aria-label="Connected AI Bots and MCP Plugins">
@@ -2054,7 +2353,7 @@ export function UltronPage() {
                   className="jv-field"
                   value={newPlugin.description}
                   onChange={(e) => setNewPlugin((n) => ({ ...n, description: e.target.value }))}
-                  placeholder="What this bot or MCP server helps Ultron with"
+                  placeholder="What this bot or MCP server helps Nyxelra with"
                 />
               </label>
 
@@ -2328,6 +2627,32 @@ const CSS = `
 .jv-line b{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--cv-accent);margin-bottom:2px}
 .jv-hint{color:var(--cv-dim);font-size:12px;margin:0}
 .jv-live{margin:8px 0 0;font-size:12px;color:var(--cv-accent)}
+.jv-dot.off{background:#ff6b7a;box-shadow:0 0 10px #ff6b7a}
+.cv-model-select{appearance:none;padding-right:12px;background:var(--cv-glass);color:var(--cv-ink)}
+.cv-model-select option{background:#101115;color:#f2efe9}
+.cv-card-head-actions{display:flex;align-items:center;gap:6px}
+.cv-drawer-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--cv-line)}
+.cv-tab-btn{height:28px;border-radius:7px;border:1px solid var(--cv-line);background:transparent;color:var(--cv-dim);font-size:11px;font-weight:600;cursor:pointer}
+.cv-tab-btn.selected{background:var(--cv-ink);color:#08090c;border-color:var(--cv-ink)}
+.cv-ai-settings{display:flex;flex-direction:column;gap:10px}
+.cv-field-col{display:flex;flex-direction:column;gap:4px}
+.cv-field-col select,.cv-field-col textarea{width:100%;border-radius:8px;border:1px solid var(--cv-line);background:rgba(8,9,12,.65);color:var(--cv-ink);font:12px/1.4 "Karla",system-ui,sans-serif;padding:7px 9px}
+.cv-ai-toggles{display:flex;gap:6px;flex-wrap:wrap}
+.cv-help-note{margin:0;padding:8px 10px;border-radius:8px;background:rgba(242,239,233,.05);border:1px solid var(--cv-line);font-size:11px;color:var(--cv-dim);line-height:1.4}
+.cv-bottom-clean{flex-direction:column;align-items:center;justify-content:flex-end;gap:10px;padding:12px 22px 20px}
+.cv-bottom-clean .jv-bar{margin-left:0;width:min(620px,94vw)}
+.cv-modes-bar{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;pointer-events:auto}
+.cv-mode-pill{padding:4px 12px;border-radius:999px;border:1px solid var(--cv-line);background:var(--cv-glass);backdrop-filter:blur(12px);color:var(--cv-dim);font-size:11px;font-weight:500;cursor:pointer;transition:all .15s}
+.cv-mode-pill.selected{background:var(--cv-accent);color:#08090c;border-color:var(--cv-accent);font-weight:600}
+.cv-chats-drawer{max-height:60vh}
+.cv-search-wrap{display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:8px;border:1px solid var(--cv-line);background:rgba(8,9,12,.5);margin-bottom:8px;color:var(--cv-dim)}
+.cv-search-wrap input{flex:1;background:none;border:none;outline:none;color:var(--cv-ink);font-size:12px}
+.cv-saved-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto}
+.cv-saved-item{display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:8px;border:1px solid var(--cv-line);background:rgba(242,239,233,.03)}
+.cv-saved-item.active{border-color:var(--cv-accent)}
+.cv-saved-load{flex:1;min-width:0;text-align:left;background:none;border:none;color:var(--cv-ink);cursor:pointer;display:flex;flex-direction:column}
+.cv-saved-load span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv-saved-load small{font-size:10px;color:var(--cv-dim)}
 .jv-clock small{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.15em}
 .jv-icon{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;transition:background .2s,border-color .2s}
 .jv-icon:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 14%,transparent);border-color:var(--acc)}

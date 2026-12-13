@@ -1,7 +1,7 @@
 {
-  "name": "ultron-chat",
+  "name": "nyxelra-ai",
   "private": true,
-  "version": "1.0.1",
+  "version": "2.0.0",
   "author": "Nitish",
   "type": "module",
   "packageManager": "npm@11.19.0",
