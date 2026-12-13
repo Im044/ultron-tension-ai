@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { History, Mic, MicOff, Plug, Send, Settings2, Square, Trash2, X } from 'lucide-react';
+import { ChevronDown, History, LayoutDashboard, MessageSquare, Mic, MicOff, Plug, RotateCcw, Send, Settings2, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
+import { TensionCanvas, type QualityTier } from '../tension/TensionCanvas';
+import { getCircadianPreset, WEATHER_PRESETS, type WeatherPresetId } from '../tension/weather';
 
 /**
  * Ultron voice mode — a holographic HUD around a reactive core.
@@ -1079,8 +1081,8 @@ export function UltronPage() {
 
   // ------------------------------------------------------- VAD + spectrum loop
   useEffect(() => {
-    const canvas = canvasRef.current!;
-    const g = canvas.getContext('2d')!;
+    const canvas = canvasRef.current;
+    const g = canvas ? canvas.getContext('2d') : null;
     const buf = new Float32Array(1024);
     const mesh = makeMesh();
     let lastPhase = '';
@@ -1128,29 +1130,45 @@ export function UltronPage() {
       const target = p === 'speaking' ? speakingLevel : p === 'listening' ? micLevel * 6 : 0;
       levelRef.current += (Math.min(target, 1) - levelRef.current) * 0.25;
       const lvl = levelRef.current;
+      audioSignalRef.current.amplitude = lvl;
+      audioSignalRef.current.wordPulse = p === 'speaking' ? Math.max(0, Math.sin(t / 70)) : 0;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const size = canvas.clientWidth;
-      if (canvas.width !== Math.round(size * dpr)) {
-        canvas.width = canvas.height = Math.round(size * dpr);
-      }
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, size, size);
-      const c = size / 2;
-      const col = ACCENTS[settingsRef.current.accent].c;
+      if (canvas && g) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const size = canvas.clientWidth;
+        if (canvas.width !== Math.round(size * dpr)) {
+          canvas.width = canvas.height = Math.round(size * dpr);
+        }
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, size, size);
+        const c = size / 2;
+        const col = ACCENTS[settingsRef.current.accent].c;
 
-      // Ultron's mind: synapses fire on each change of state, with the voice, and nonstop while thinking
-      if (p !== lastPhase) {
-        fire(mesh, p === 'thinking' ? 14 : p === 'idle' ? 2 : 8, 6);
-        lastPhase = p;
+        if (p !== lastPhase) {
+          fire(mesh, p === 'thinking' ? 14 : p === 'idle' ? 2 : 8, 6);
+          lastPhase = p;
+        }
+        const rate = p === 'thinking' ? 0.45 : p === 'idle' ? 0.012 : 0.03 + lvl * 0.9;
+        if (Math.random() < rate) fire(mesh, 1 + Math.floor(lvl * 3), 4);
+        drawSphere(g, mesh, c, size * 0.26, t, lvl, col);
       }
-      const rate = p === 'thinking' ? 0.45 : p === 'idle' ? 0.012 : 0.03 + lvl * 0.9;
-      if (Math.random() < rate) fire(mesh, 1 + Math.floor(lvl * 3), 4);
-      drawSphere(g, mesh, c, size * 0.26, t, lvl, col);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [finishUtterance, startRecorder, stopRecorder]);
+
+  // ------------------------------------------------------------------- tension 3D state
+  const [weatherMode, setWeatherMode] = useState<'auto' | WeatherPresetId>('auto');
+  const [wind, setWind] = useState(0.6);
+  const [quality, setQuality] = useState<QualityTier>('auto');
+  const [spinNonce, setSpinNonce] = useState(0);
+  const [resetNonce, setResetNonce] = useState(0);
+  const [fps, setFps] = useState(60);
+  const [brokenThreads, setBrokenThreads] = useState(0);
+  const [controlsOpen, setControlsOpen] = useState(true);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const audioSignalRef = useRef({ amplitude: 0, wordPulse: 0 });
+  const activeWeather: WeatherPresetId = weatherMode === 'auto' ? getCircadianPreset(now) : weatherMode;
 
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
@@ -1370,142 +1388,200 @@ export function UltronPage() {
   return (
     <div className={`jv jv-${phase}`} style={{ '--acc': accent } as React.CSSProperties}>
       <style>{CSS}</style>
-      <div className="jv-grid" aria-hidden />
+      <TensionCanvas
+        weatherPreset={activeWeather}
+        wind={wind}
+        quality={quality}
+        spinNonce={spinNonce}
+        resetNonce={resetNonce}
+        aiPhase={phase}
+        audioSignalRef={audioSignalRef}
+        onFps={setFps}
+        onWebStats={setBrokenThreads}
+      />
 
       <header className="jv-top">
-        <div>
-          <div className="jv-brand">U·L·T·R·O·N</div>
-          <div className="jv-sub">Neural interface · online</div>
+        <div className="cv-top-left">
+          <div className="cv-pill cv-brand-pill">
+            <span className="jv-dot" />
+            <span>Ultron · Tension</span>
+            <span className="cv-dim">{statusText}</span>
+          </div>
+          <button
+            type="button"
+            className={`cv-pill ${transcriptOpen || log.length > 0 ? 'active' : ''}`}
+            onClick={() => setTranscriptOpen((v) => !v)}
+          >
+            <MessageSquare size={13} />
+            <span>Transcript ({log.length})</span>
+          </button>
+          <button type="button" className="cv-pill" onClick={() => navigate('/chat')} title="Full Chat Workspace">
+            <MessageSquare size={13} />
+            <span>Chat</span>
+          </button>
+          <button type="button" className="cv-pill" onClick={() => navigate('/dashboard')} title="Telemetry Dashboard">
+            <LayoutDashboard size={13} />
+            <span>Dashboard</span>
+          </button>
         </div>
+
         <div className="jv-top-right">
           <div className="jv-clock" aria-label="Current time">
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-            <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
+            <small>{WEATHER_PRESETS[activeWeather].label} · {weatherMode === 'auto' ? 'Auto' : 'Manual'}</small>
           </div>
           <button className="jv-icon" onClick={openPlugins} aria-label="AI Bots & Plugins" title="AI Bots & Plugins">
-            <Plug size={18} />
+            <Plug size={17} />
           </button>
           <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything Ultron did">
-            <History size={18} />
+            <History size={17} />
           </button>
           <button className="jv-icon" onClick={openSettings} aria-label="Settings">
-            <Settings2 size={18} />
+            <Settings2 size={17} />
           </button>
           <button
-            className="jv-icon"
-            onClick={() => {
-              shutdown();
-              navigate('/');
-            }}
-            aria-label="Exit voice mode (Esc)"
+            type="button"
+            className="cv-pill"
+            onClick={() => setControlsOpen((v) => !v)}
+            aria-expanded={controlsOpen}
           >
-            <X size={18} />
+            <span>Controls</span>
+            <ChevronDown size={13} style={{ transform: controlsOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
           </button>
         </div>
       </header>
 
-      <main className="jv-stage">
-        <aside className="jv-panel jv-log" aria-label="Transcript">
-          <h2>Transcript</h2>
-          <div ref={logRef} className="jv-log-body" aria-live="polite">
-            {log.length === 0 && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
-            {log.map((l, i) => (
-              <p key={i} className={`jv-line jv-${l.role}`}>
-                <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
-                {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
-              </p>
-            ))}
-          </div>
-        </aside>
-
-        <div className="jv-core-wrap">
-          <button className="jv-core" onClick={onCore} aria-label={phase === 'idle' ? 'Start listening' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
-            <svg viewBox="0 0 400 400" className="jv-rings" aria-hidden>
-              <g className="r1"><circle cx="200" cy="200" r="192" strokeWidth="9" strokeDasharray="1.4 5.3" opacity=".55" /></g>
-              <g className="r1"><circle cx="200" cy="200" r="192" strokeWidth="16" strokeDasharray="2.5 98" /></g>
-              <g className="r2"><circle cx="200" cy="200" r="172" strokeWidth="2.5" strokeDasharray="290 70" /></g>
-              <g className="r3"><circle cx="200" cy="200" r="156" strokeWidth="7" strokeDasharray="38 13" opacity=".3" /></g>
-              <g className="r4"><circle cx="200" cy="200" r="140" strokeWidth="1.5" strokeDasharray="210 230" /></g>
-              <g className="r5"><circle cx="200" cy="200" r="124" strokeWidth="3" strokeDasharray="60 120" opacity=".8" /></g>
-              <circle cx="200" cy="200" r="112" strokeWidth="1" opacity=".5" />
-              <g className="jv-spin"><circle cx="200" cy="200" r="132" strokeWidth="4" strokeDasharray="90 740" /></g>
-            </svg>
-            <canvas ref={canvasRef} className="jv-canvas" />
-          </button>
-          <div className="jv-status" role="status">
-            <span className="jv-dot" />
-            {statusText}
-          </div>
-          <p className="jv-live" aria-live="polite">{heardLive && `“${heardLive}”`}</p>
-        </div>
-
-        <aside className="jv-panel jv-sys" aria-label="System status">
-          <h2>System</h2>
-          <dl>
-            <dt>Brain</dt>
-            <dd title={brainSummary}>{brainSummary}</dd>
-            <dt>Answered by</dt>
-            <dd title={answeredBy}>{answeredBy}</dd>
-            <dt>First word</dt>
-            <dd>{stats.firstWord ? `${(stats.firstWord / 1000).toFixed(1)} s` : '—'}</dd>
-            <dt>Plugins / Bots</dt>
-            <dd>
-              <button type="button" className="jv-sys-btn" onClick={openPlugins}>
-                {activePluginsCount} active · Manage
+      <main className="cv-hud-layer">
+        {(transcriptOpen || log.length > 0 || heardLive) && (
+          <aside className="cv-transcript-card" aria-label="Transcript">
+            <div className="cv-card-head">
+              <span>{brainSummary} · {answeredBy}</span>
+              <button type="button" className="cv-close-mini" onClick={() => setTranscriptOpen(false)} aria-label="Hide transcript">
+                <X size={13} />
               </button>
-            </dd>
-            <dt>Ears</dt>
-            <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
-            <dt>Voice</dt>
-            <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
-            <dt>Wake word</dt>
-            <dd>{settings.wakeWord ? 'First question only' : 'Off'}</dd>
-          </dl>
-          <h2 className="jv-sub-h">Today on this PC</h2>
-          <dl>
-            {apps.length === 0 && <dd className="jv-hint">Tracking… ask “what apps did I use today?”</dd>}
-            {apps.map((a) => (
-              <Fragment key={a.app}>
-                <dt>{a.app}</dt>
-                <dd>{a.minutes >= 60 ? `${Math.floor(a.minutes / 60)}h ${Math.round(a.minutes % 60)}m` : `${Math.round(a.minutes)} min`}</dd>
-              </Fragment>
-            ))}
-          </dl>
-          {bounty.active && (
-            <>
-              <h2 className="jv-sub-h">Bug bounty · {bounty.active}</h2>
-              <div className="jv-sev-row">
-                {(['critical', 'high', 'medium', 'low', 'info'] as const)
-                  .filter((s) => bounty.counts?.[s])
-                  .map((s) => (
-                    <span key={s} className={`jv-sev jv-sev-${s}`}>{bounty.counts![s]} {s}</span>
-                  ))}
-                {!bounty.findings?.length && <span className="jv-hint">No findings yet</span>}
+            </div>
+            <div ref={logRef} className="jv-log-body" aria-live="polite">
+              {log.length === 0 && <p className="jv-hint">Pluck a thread or speak to Ultron.</p>}
+              {log.map((l, i) => (
+                <p key={i} className={`jv-line jv-${l.role}`}>
+                  <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
+                  {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
+                </p>
+              ))}
+            </div>
+            {heardLive && <p className="jv-live" aria-live="polite">“{heardLive}”</p>}
+          </aside>
+        )}
+
+        {controlsOpen && (
+          <aside className="cv-panel" aria-label="Tension Controls">
+            <div className="cv-panel-head">
+              <span className="cv-eyebrow">Atmosphere</span>
+              <button
+                type="button"
+                className={`cv-auto-chip ${weatherMode === 'auto' ? 'on' : ''}`}
+                onClick={() => setWeatherMode('auto')}
+                title="Sync lighting with local system time"
+              >
+                Auto
+              </button>
+            </div>
+            <div className="cv-weather-grid" role="radiogroup" aria-label="Weather preset">
+              {(['dawn', 'golden', 'moonlit', 'storm'] as WeatherPresetId[]).map((id) => {
+                const p = WEATHER_PRESETS[id];
+                const selected = activeWeather === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`cv-weather-btn ${selected ? 'selected' : ''}`}
+                    onClick={() => setWeatherMode(id)}
+                  >
+                    <span className="cv-swatches">
+                      <i style={{ background: p.swatchA }} />
+                      <i style={{ background: p.swatchB }} />
+                    </span>
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="cv-slider-row">
+              <div className="cv-slider-meta">
+                <span>Wind</span>
+                <span className="cv-tnum">{wind.toFixed(2)}</span>
               </div>
-              <ul className="jv-finds">
-                {(bounty.findings ?? []).slice(0, 8).map((f, i) => (
-                  <li key={i} className="jv-find">
-                    <span className={`jv-sev-dot jv-sev-${f.severity}`} aria-label={f.severity} />
-                    <span className="jv-find-title">{f.title}</span>
-                    <span className="jv-find-target">{f.target}</span>
-                  </li>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.01}
+                value={wind}
+                onChange={(e) => setWind(Number(e.target.value))}
+                className="cv-range"
+              />
+            </div>
+
+            <div className="cv-panel-actions">
+              <button type="button" className="cv-primary-btn" onClick={() => setSpinNonce((n) => n + 1)}>
+                <Sparkles size={14} /> Spin a new web
+              </button>
+              <button type="button" className="cv-reset-btn" onClick={() => setResetNonce((n) => n + 1)}>
+                <RotateCcw size={12} /> Reset
+              </button>
+            </div>
+
+            <div className="cv-quality-wrap">
+              <span className="cv-eyebrow">Quality</span>
+              <div className="cv-quality-grid" role="radiogroup" aria-label="Render quality">
+                {(['auto', 'high', 'med', 'low'] as QualityTier[]).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    role="radio"
+                    aria-checked={quality === q}
+                    className={`cv-q-btn ${quality === q ? 'selected' : ''}`}
+                    onClick={() => setQuality(q)}
+                  >
+                    {q}
+                  </button>
                 ))}
-              </ul>
-            </>
-          )}
-        </aside>
+              </div>
+              <div className="cv-fps-line">
+                WebGL · {quality} · ~{fps} fps{brokenThreads > 0 ? ` · ${brokenThreads} snapped` : ''}
+              </div>
+            </div>
+          </aside>
+        )}
       </main>
 
-      <form className="jv-bar" onSubmit={sendTyped}>
-        <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
-          {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
-        </button>
-        <label className="sr-only" htmlFor="jv-input">Message Ultron</label>
-        <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Type a command…" autoComplete="off" />
-        <button type="submit" className="jv-icon" aria-label="Send" disabled={!draft.trim()}>
-          <Send size={18} />
-        </button>
-      </form>
+      <div className="cv-bottom-dock">
+        <div className="cv-title-block">
+          <span className="cv-day-eyebrow">Ultron · Tension Edition</span>
+          <h1 className="cv-hero-title">Tension</h1>
+          <div className="cv-wasd" aria-hidden="true">
+            <span /><kbd>W</kbd><span />
+            <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+          </div>
+          <p className="cv-hint-copy">
+            Pull a thread and let it go. Pull too far and it snaps. Drag to orbit, WASD to fly, scroll to zoom.
+          </p>
+        </div>
+
+        <form className="jv-bar" onSubmit={sendTyped}>
+          <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+            {phase === 'speaking' || phase === 'thinking' ? <Square size={16} /> : listening ? <Mic size={17} /> : <MicOff size={17} />}
+          </button>
+          <label className="sr-only" htmlFor="jv-input">Message Ultron</label>
+          <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Speak or command Ultron…" autoComplete="off" />
+          <button type="submit" className="cv-send-btn" aria-label="Send" disabled={!draft.trim()}>
+            <Send size={15} />
+          </button>
+        </form>
+      </div>
 
       {actions && (
         <div className="jv-scrim" onClick={() => setActions(null)}>
@@ -2124,20 +2200,134 @@ export function UltronPage() {
 }
 
 const CSS = `
-.jv{--bg:#070203;--panel:rgba(22,6,7,.72);--line:color-mix(in srgb,var(--acc) 28%,transparent);--text:#ffe8e4;--muted:#c49a95;
-  position:fixed;inset:0;display:flex;flex-direction:column;overflow:hidden;color:var(--text);
-  background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--acc) 14%,#160405) 0%,var(--bg) 55%,#000 100%);
-  font:15px/1.5 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.jv{
+  --cv-bg:#08090c;
+  --cv-ink:#f2efe9;
+  --cv-dim:rgba(242,239,233,.62);
+  --cv-faint:rgba(242,239,233,.22);
+  --cv-glass:rgba(16,17,21,.62);
+  --cv-line:rgba(242,239,233,.12);
+  --cv-accent:#ffb48a;
+  --bg:#08090c;--panel:var(--cv-glass);--line:var(--cv-line);--text:var(--cv-ink);--muted:var(--cv-dim);--acc:var(--cv-accent);
+  position:fixed;inset:0;display:flex;flex-direction:column;overflow:hidden;color:var(--cv-ink);
+  background:var(--cv-bg);
+  font:13px/1.5 "Karla",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased
+}
 .jv *{box-sizing:border-box}
-.jv-grid{position:absolute;inset:0;pointer-events:none;
-  background-image:linear-gradient(color-mix(in srgb,var(--acc) 6%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--acc) 6%,transparent) 1px,transparent 1px);
-  background-size:56px 56px;mask-image:radial-gradient(ellipse at center,#000 25%,transparent 75%)}
-.jv-top{position:relative;display:flex;justify-content:space-between;align-items:center;padding:18px 24px}
-.jv-brand{font:600 20px/1 "Cascadia Mono",Consolas,ui-monospace,monospace;letter-spacing:.42em;color:var(--acc);text-shadow:0 0 14px color-mix(in srgb,var(--acc) 60%,transparent)}
-.jv-sub{margin-top:6px;font:12px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
-.jv-top-right{display:flex;align-items:center;gap:10px}
-.jv-clock{display:flex;flex-direction:column;align-items:flex-end;margin-right:8px;font-family:"Cascadia Mono",Consolas,monospace}
-.jv-clock span{font-size:22px;letter-spacing:.06em}
+.tension-canvas-wrap{position:fixed;inset:0;z-index:0}
+.jv-top,.cv-hud-layer,.cv-bottom-dock,.jv-scrim{position:relative;z-index:2;pointer-events:none}
+.jv-top *{pointer-events:auto}
+.cv-hud-layer *{pointer-events:auto}
+.cv-bottom-dock form,.cv-bottom-dock button,.cv-bottom-dock input{pointer-events:auto}
+.jv-scrim *{pointer-events:auto}
+.jv-top{display:flex;justify-content:space-between;align-items:center;padding:16px 22px;gap:12px;flex-wrap:wrap}
+.cv-top-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cv-pill{
+  display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border-radius:999px;
+  background:var(--cv-glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border:1px solid var(--cv-line);color:var(--cv-ink);font-size:12px;font-weight:500;cursor:pointer;
+  transition:border-color .18s,background .18s
+}
+.cv-pill:hover,.cv-pill.active{border-color:var(--cv-faint)}
+.cv-brand-pill{cursor:default}
+.cv-dim{color:var(--cv-dim);font-size:11px}
+.jv-top-right{display:flex;align-items:center;gap:8px}
+.jv-clock{display:flex;flex-direction:column;align-items:flex-end;margin-right:4px}
+.jv-clock span{font-size:15px;font-weight:600;letter-spacing:.02em}
+.jv-clock small{font-size:10px;color:var(--cv-dim);letter-spacing:.06em;text-transform:uppercase}
+.jv-icon{
+  width:36px;height:36px;border-radius:999px;display:grid;place-items:center;
+  background:var(--cv-glass);backdrop-filter:blur(16px);border:1px solid var(--cv-line);
+  color:var(--cv-ink);cursor:pointer;transition:border-color .18s
+}
+.jv-icon:hover{border-color:var(--cv-accent);color:var(--cv-accent)}
+.jv-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-accent);box-shadow:0 0 10px var(--cv-accent)}
+.jv-listening .jv-dot{background:#3ee6ff;box-shadow:0 0 12px #3ee6ff;animation:jv-blink 1s ease-in-out infinite}
+.jv-thinking .jv-dot{background:#ffc247;box-shadow:0 0 12px #ffc247;animation:jv-blink .6s ease-in-out infinite}
+.jv-speaking .jv-dot{background:#ffb48a;box-shadow:0 0 14px #ffb48a}
+.cv-hud-layer{flex:1;min-height:0;display:flex;justify-content:space-between;align-items:flex-start;padding:0 22px;gap:16px}
+.cv-transcript-card{
+  width:340px;max-height:54vh;display:flex;flex-direction:column;padding:12px 14px;border-radius:14px;
+  background:var(--cv-glass);backdrop-filter:blur(22px) saturate(1.3);-webkit-backdrop-filter:blur(22px) saturate(1.3);
+  border:1px solid var(--cv-line)
+}
+.cv-card-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--cv-dim);margin-bottom:8px}
+.cv-close-mini{background:none;border:none;color:var(--cv-dim);cursor:pointer;padding:2px}
+.cv-panel{
+  margin-left:auto;width:264px;padding:14px;border-radius:14px;display:flex;flex-direction:column;gap:12px;
+  background:var(--cv-glass);backdrop-filter:blur(22px) saturate(1.3);-webkit-backdrop-filter:blur(22px) saturate(1.3);
+  border:1px solid var(--cv-line)
+}
+.cv-panel-head{display:flex;justify-content:space-between;align-items:center}
+.cv-eyebrow{font-size:10px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--cv-accent)}
+.cv-auto-chip{
+  padding:2px 8px;border-radius:999px;border:1px solid var(--cv-line);background:transparent;
+  color:var(--cv-dim);font-size:10px;text-transform:uppercase;letter-spacing:.08em;cursor:pointer
+}
+.cv-auto-chip.on{border-color:var(--cv-accent);color:var(--cv-accent)}
+.cv-weather-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cv-weather-btn{
+  min-height:34px;padding:0 9px;border-radius:8px;border:1px solid var(--cv-line);
+  background:rgba(242,239,233,.04);color:var(--cv-ink);font-size:12px;display:flex;align-items:center;gap:7px;cursor:pointer
+}
+.cv-weather-btn.selected{background:var(--cv-ink);color:#08090c;border-color:var(--cv-ink);font-weight:600}
+.cv-swatches{display:inline-flex;gap:2px}
+.cv-swatches i{display:block;width:7px;height:7px;border-radius:50%}
+.cv-slider-row{display:flex;flex-direction:column;gap:6px}
+.cv-slider-meta{display:flex;justify-content:space-between;font-size:12px}
+.cv-tnum{font-variant-numeric:tabular-nums;color:var(--cv-dim)}
+.cv-range{width:100%;accent-color:var(--cv-ink);height:3px;cursor:pointer}
+.cv-panel-actions{display:flex;flex-direction:column;gap:6px}
+.cv-primary-btn{
+  min-height:38px;border-radius:8px;border:none;background:var(--cv-accent);color:#08090c;
+  font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer
+}
+.cv-reset-btn{
+  background:none;border:none;color:var(--cv-dim);font-size:11px;display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;padding:4px
+}
+.cv-quality-wrap{display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--cv-line)}
+.cv-quality-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.cv-q-btn{
+  height:26px;border-radius:6px;border:1px solid var(--cv-line);background:transparent;
+  color:var(--cv-dim);font-size:11px;text-transform:capitalize;cursor:pointer
+}
+.cv-q-btn.selected{background:var(--cv-ink);color:#08090c;border-color:var(--cv-ink);font-weight:600}
+.cv-fps-line{font-size:11px;color:var(--cv-dim);font-variant-numeric:tabular-nums}
+.cv-bottom-dock{display:flex;justify-content:space-between;align-items:flex-end;padding:14px 22px 20px;gap:20px;flex-wrap:wrap}
+.cv-title-block{max-width:340px;display:flex;flex-direction:column;gap:6px}
+.cv-day-eyebrow{font-size:12px;letter-spacing:.08em;color:var(--cv-dim)}
+.cv-hero-title{
+  margin:0;font-family:"Darker Grotesque",sans-serif;font-size:clamp(54px,7vw,92px);font-weight:800;
+  line-height:.85;letter-spacing:-.035em;color:var(--cv-ink);text-shadow:0 2px 40px rgba(0,0,0,.45)
+}
+.cv-wasd{display:grid;grid-template-columns:repeat(3,34px);gap:4px;margin-top:4px}
+.cv-wasd kbd{
+  width:34px;height:34px;border-radius:8px;display:grid;place-items:center;
+  background:var(--cv-glass);backdrop-filter:blur(10px);border:1px solid var(--cv-line);
+  font-family:"Karla",sans-serif;font-size:13px;font-weight:600;color:var(--cv-ink)
+}
+.cv-hint-copy{margin:2px 0 0;font-size:12px;color:var(--cv-dim);line-height:1.45}
+.jv-bar{
+  flex:1;min-width:280px;max-width:520px;margin-left:auto;display:flex;align-items:center;gap:8px;
+  padding:6px 8px 6px 10px;border-radius:999px;background:var(--cv-glass);
+  backdrop-filter:blur(16px);border:1px solid var(--cv-line)
+}
+.jv-bar input{flex:1;background:none;border:none;outline:none;color:var(--cv-ink);font-size:13px;padding:6px 4px}
+.jv-mic{
+  width:36px;height:36px;border-radius:50%;border:1px solid var(--cv-line);
+  background:rgba(242,239,233,.06);color:var(--cv-ink);display:grid;place-items:center;cursor:pointer
+}
+.jv-mic.on{border-color:#3ee6ff;color:#3ee6ff}
+.cv-send-btn{
+  width:36px;height:36px;border-radius:50%;border:none;background:var(--cv-accent);color:#08090c;
+  display:grid;place-items:center;cursor:pointer
+}
+.cv-send-btn:disabled{opacity:.45;cursor:default}
+.jv-log-body{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.jv-line{margin:0;line-height:1.45}
+.jv-line b{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--cv-accent);margin-bottom:2px}
+.jv-hint{color:var(--cv-dim);font-size:12px;margin:0}
+.jv-live{margin:8px 0 0;font-size:12px;color:var(--cv-accent)}
 .jv-clock small{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.15em}
 .jv-icon{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);cursor:pointer;transition:background .2s,border-color .2s}
 .jv-icon:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 14%,transparent);border-color:var(--acc)}

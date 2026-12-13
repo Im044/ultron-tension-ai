@@ -7,6 +7,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
+import '@fontsource/darker-grotesque/700.css';
+import '@fontsource/darker-grotesque/800.css';
+import '@fontsource/karla/400.css';
+import '@fontsource/karla/500.css';
+import '@fontsource/karla/600.css';
 import './index.css';
 
 function applyTheme() {
