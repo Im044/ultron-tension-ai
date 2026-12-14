@@ -355,3 +355,29 @@ def test_desktop_port_open_checks_both_loopbacks(monkeypatch):
     monkeypatch.setattr(ultron_desktop.socket, "create_connection", fake_both_fail)
     assert ultron_desktop._port_open(20128) is False
     assert attempted == [("127.0.0.1", 20128), ("localhost", 20128)]
+
+
+def test_ultron_brain_allows_same_port_origin_and_blocks_evil_origin():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron.server.ultron_brain import ultron_router
+
+    app = FastAPI()
+    app.include_router(ultron_router)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+
+    r_same = client.post(
+        "/v1/ultron/hybrid",
+        headers={"Origin": "http://127.0.0.1:8000", "Host": "127.0.0.1:8000"},
+        json={},
+    )
+    assert r_same.status_code == 200
+
+    r_evil = client.post(
+        "/v1/ultron/hybrid",
+        headers={"Origin": "https://evil.example", "Host": "127.0.0.1:8000"},
+        json={},
+    )
+    assert r_evil.status_code == 403
+    assert r_evil.json()["detail"] == "Origin not allowed"

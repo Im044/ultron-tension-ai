@@ -1248,8 +1248,13 @@ def _check(request: Request, json_body: bool = False) -> None:
     log, reminders or app usage.
     """
     origin = request.headers.get("origin")
-    if origin is not None and origin not in _ALLOWED_ORIGINS:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
+    if origin is not None:
+        allowed_origins = set(_ALLOWED_ORIGINS)
+        if request.url.port is not None:
+            allowed_origins.add(f"http://127.0.0.1:{request.url.port}")
+            allowed_origins.add(f"http://localhost:{request.url.port}")
+        if origin.rstrip("/") not in allowed_origins:
+            raise HTTPException(status_code=403, detail="Origin not allowed")
     host = (request.headers.get("host") or "").lower()
     host = host[: host.find("]") + 1] if host.startswith("[") else host.split(":")[0]
     if host not in _LOCAL_HOSTS:

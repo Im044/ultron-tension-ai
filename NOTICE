@@ -1,10 +1,14 @@
-Ultron (Open Ultron)
-Copyright 2026 Nitish (https://github.com/codeWithNitish01)
+Nyxelra v2.0
+Copyright 2026 Muhammed Muffasil (https://github.com/Im044)
 
-This software is a derivative work based on OpenJarvis
+This software is a derivative work based on Ultron (Open Ultron)
+(https://github.com/codeWithNitish01/OpenUltron) and OpenJarvis
 (https://github.com/open-jarvis/OpenJarvis), used under the Apache License,
 Version 2.0. The Apache License and the original copyright notices are retained
-in the LICENSE file, as required.
+below and in the LICENSE file, as required.
+
+Ultron (Open Ultron)
+Copyright 2026 Nitish (https://github.com/codeWithNitish01)
 
 OpenJarvis
 Copyright The OpenJarvis Authors and contributors.
@@ -14,5 +18,5 @@ Herumb Shandilya, Hakki Orhun Akengin, Gabriel Bo, Andrew Park, Matthew Hart,
 Caia Costello, Chuan Li, Christopher Re and Azalia Mirhoseini.
 Paper: "OpenJarvis: Personal AI, On Personal Devices", arXiv:2605.17172.
 
-Open Ultron is an independent project and is not affiliated with or endorsed
+Nyxelra is an independent project and is not affiliated with or endorsed
 by the OpenJarvis authors or Stanford University.
