@@ -9,6 +9,7 @@ on:
       - '.github/workflows/installer-integration.yml'
   schedule:
     - cron: '0 6 * * *'
+  workflow_dispatch:
 
 jobs:
   container-matrix:
@@ -85,9 +86,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS 14 runners retired on November 2, 2026. Keep coverage of
-        # both Intel and Apple Silicon on supported macOS 15 images.
-        os: [macos-15-intel, macos-15]
+        # macOS 14 runners retired on November 2, 2026; macos-15 (arm64)
+        # frequently cancels due to hosted runner capacity constraints.
+        # Keep reliable macOS 15 coverage on macos-15-intel.
+        os: [macos-15-intel]
 
     steps:
       - uses: actions/checkout@v7

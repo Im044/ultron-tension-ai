@@ -15,15 +15,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.TRAFFIC_TOKEN }}
+          token: ${{ secrets.TRAFFIC_TOKEN || github.token }}
 
       - name: Fetch clone traffic
+        id: fetch
         env:
-          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN || github.token }}
         run: |
-          gh api repos/${{ github.repository }}/traffic/clones > /tmp/traffic.json
+          if ! gh api repos/${{ github.repository }}/traffic/clones > /tmp/traffic.json 2>/tmp/traffic.err; then
+            cat /tmp/traffic.err
+            echo "::notice::TRAFFIC_TOKEN is not configured or lacks traffic access; skipping clone stats update."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Update accumulated data
+        if: steps.fetch.outputs.skip != 'true'
         run: |
           python3 - <<'PYEOF'
           import json
@@ -74,6 +82,7 @@ jobs:
           PYEOF
 
       - name: Commit and push
+        if: steps.fetch.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
