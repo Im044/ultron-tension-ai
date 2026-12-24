@@ -568,7 +568,7 @@ def _mcp_tool_name(slug: str, raw_name: str) -> str:
     candidate = f"{prefix}{sanitized}"
     if len(candidate) <= _MAX_TOOL_NAME_LEN:
         return candidate
-    digest = hashlib.sha1(raw_name.encode("utf-8"), usedforsecurity=False).hexdigest()[:6]
+    digest = hashlib.sha256(raw_name.encode("utf-8")).hexdigest()[:6]
     keep = _MAX_TOOL_NAME_LEN - len(prefix) - 1 - len(digest)
     truncated = sanitized[: max(1, keep)].rstrip("_")
     return f"{prefix}{truncated}_{digest}"
@@ -633,9 +633,8 @@ def _get_or_discover_mcp(
     for adapter in adapters:
         exposed = _mcp_tool_name(slug, adapter.spec.name)
         if exposed in used_names:
-            digest = hashlib.sha1(
-                f"{adapter.spec.name}:{len(used_names)}".encode("utf-8"),
-                usedforsecurity=False,
+            digest = hashlib.sha256(
+                f"{adapter.spec.name}:{len(used_names)}".encode("utf-8")
             ).hexdigest()[:6]
             prefix = f"mcp_{slug}__"
             keep = _MAX_TOOL_NAME_LEN - len(prefix) - 1 - len(digest)

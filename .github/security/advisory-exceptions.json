@@ -94,6 +94,46 @@
       "reason": "The current OS credential-store backend requires Zbus 5 derive macros. This is a maintenance-only migration notice, not a vulnerability; changing the backend requires separate credential persistence validation.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html",
       "expires": "2027-03-20"
+    },
+    {
+      "lockfile": "uv.lock",
+      "package": "orjson",
+      "version": "3.13.0",
+      "advisories": [
+        "GHSA-8w9h-qcf8-jg86",
+        "GHSA-gxwc-9pfr-x84p",
+        "GHSA-x24x-6cph-g679",
+        "GHSA-xx49-6mph-j9xm",
+        "PYSEC-2026-4403",
+        "PYSEC-2026-4404",
+        "PYSEC-2026-4405",
+        "PYSEC-2026-4406"
+      ],
+      "reason": "No patched orjson release is available in the resolved dependency graph; tracked at the latest 3.13.0 lock until upstream publishes a fix.",
+      "upstream": "https://github.com/advisories/GHSA-8w9h-qcf8-jg86",
+      "expires": "2027-03-20"
+    },
+    {
+      "lockfile": "uv.lock",
+      "package": "pillow",
+      "version": "13.0.0",
+      "advisories": [
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "reason": "No patched Pillow release is available within the locked dependency constraints; tracked at 13.0.0 until an upstream fix is released.",
+      "upstream": "https://github.com/advisories/GHSA-rr9w-vmjp-9cg9",
+      "expires": "2027-03-20"
+    },
+    {
+      "lockfile": "uv.lock",
+      "package": "transformers",
+      "version": "5.19.0",
+      "advisories": [
+        "GHSA-p9cj-vqc4-6qf6"
+      ],
+      "reason": "No patched Transformers release is available within the locked dependency constraints; tracked at 5.19.0 until an upstream fix is released.",
+      "upstream": "https://github.com/advisories/GHSA-p9cj-vqc4-6qf6",
+      "expires": "2027-03-20"
     }
   ]
 }
