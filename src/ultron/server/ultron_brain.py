@@ -492,9 +492,7 @@ def _select_tools(said: str, messages: list[dict[str, Any]]) -> list[dict[str, A
     if _CALENDAR_DOMAIN_RE.search(context_text):
         _add_names("calendar_events", "add_calendar_event")
     if _REMIND_DOMAIN_RE.search(context_text):
-        _add_names(
-            "set_reminder", "list_reminders", "cancel_reminder", "morning_brief"
-        )
+        _add_names("set_reminder", "list_reminders", "cancel_reminder", "morning_brief")
     if _MEMORY_DOMAIN_RE.search(context_text):
         _add_names("remember", "forget", "recall")
     if _FILE_DOMAIN_RE.search(context_text):
@@ -1038,9 +1036,7 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
         logger.exception("ultron prefetch failed")
         prefetched = None
     if prefetched and not re.search(r'Tool failed|"error"|:\n\[\]$', prefetched):
-        logger.warning(
-            "ultron prefetch -> %s", prefetched[:160].replace("\n", " ")
-        )
+        logger.warning("ultron prefetch -> %s", prefetched[:160].replace("\n", " "))
         prefetch_convo = [
             *convo,
             {
@@ -1381,9 +1377,7 @@ def ultron_hybrid_update(payload: dict[str, Any], request: Request) -> dict[str,
 
 
 @ultron_router.post("/v1/ultron/hybrid/test")
-def ultron_hybrid_test(
-    req: _HybridTestRequest, request: Request
-) -> dict[str, Any]:
+def ultron_hybrid_test(req: _HybridTestRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
     return ultron_hybrid.test_provider(req.provider)
 
@@ -1427,8 +1421,10 @@ def _check_bot_webhook(request: Request) -> None:
         and scheme.lower() == "bearer"
         and hmac.compare_digest(creds.strip().encode("utf-8"), token.encode("utf-8"))
     ):
-        if not request.headers.get("content-type", "").lower().startswith(
-            "application/json"
+        if (
+            not request.headers.get("content-type", "")
+            .lower()
+            .startswith("application/json")
         ):
             raise HTTPException(status_code=415, detail="JSON required")
         return
@@ -1508,7 +1504,12 @@ if __name__ == "__main__":  # quick self-check of the confirmation rules
             [{"role": "user", "content": "scan my laptop for bugs"}],
         )
     }
-    assert {"scan_laptop", "startup_apps", "clean_temp_files", "app_usage"} <= scan_tools
+    assert {
+        "scan_laptop",
+        "startup_apps",
+        "clean_temp_files",
+        "app_usage",
+    } <= scan_tools
     assert "bugbounty_recon" not in scan_tools
     email_tools = {
         t["function"]["name"]

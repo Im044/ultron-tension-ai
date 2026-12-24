@@ -178,7 +178,10 @@ def ensure_services() -> None:
     out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
     if not _port_open(11434):
         ollama_bin = shutil.which("ollama") or str(
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+            Path(os.environ.get("LOCALAPPDATA", ""))
+            / "Programs"
+            / "Ollama"
+            / "ollama.exe"
         )
         if Path(ollama_bin).is_file():
             log.info("Starting Ollama")

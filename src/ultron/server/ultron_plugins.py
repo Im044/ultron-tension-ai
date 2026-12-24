@@ -98,10 +98,14 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "base_url": "http://127.0.0.1:11434/v1",
         "model": "qwen3.5:2b",
         "system_prompt": (
-            "You are a SOC Analyst L2 and IT Infrastructure specialist. Triage IPs, hashes, "
-            "Windows/Sysmon Event IDs, KQL queries, listening ports, and system health."
+            "You are a SOC Analyst L2 and IT Infrastructure specialist. "
+            "Triage IPs, hashes, Windows/Sysmon Event IDs, KQL queries, "
+            "listening ports, and system health."
         ),
-        "description": "Local SOC L2 triage & IT infrastructure bot powered by Ollama (qwen3.5:2b).",
+        "description": (
+            "Local SOC L2 triage & IT infrastructure bot "
+            "powered by Ollama (qwen3.5:2b)."
+        ),
         "enabled": False,
         "builtin_template": True,
     },
