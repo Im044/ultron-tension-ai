@@ -43,7 +43,10 @@ def _find_source_root() -> Path | None:
                 content = py.read_text(encoding="utf-8")
             except OSError:
                 continue
-            if 'name = "openjarvis"' in content.lower():
+            if any(
+                f'name = "{pkg}"' in content.lower()
+                for pkg in ("nyxelra", "openjarvis", "ultron", "ultron-tension-ai")
+            ):
                 return candidate
     return None
 
